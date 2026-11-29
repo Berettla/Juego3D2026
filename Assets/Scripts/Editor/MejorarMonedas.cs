@@ -49,7 +49,8 @@ public static class MejorarMonedas
             // Oculta el cubo original y quita su giro en 3 ejes; el trigger se mantiene.
             MeshRenderer cubo = raiz.GetComponent<MeshRenderer>();
             if (cubo != null) cubo.enabled = false;
-            Rotador rotador = raiz.GetComponent<Rotador>();
+            // Quita el script Rotador de la Eva 3 si todavía está (se busca por nombre).
+            Component rotador = raiz.GetComponent("Rotador");
             if (rotador != null) Object.DestroyImmediate(rotador, true);
             raiz.transform.localRotation = Quaternion.identity;
 
