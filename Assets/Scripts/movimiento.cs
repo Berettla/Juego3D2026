@@ -21,7 +21,6 @@ public class movimiento : MonoBehaviour
     public ParticleSystem explosion;
 
     private bool controlActivo = true;
-    private TrailRenderer estela;
     private Vector3 posicionInicial;
     private Quaternion rotacionInicial;
 
@@ -42,42 +41,12 @@ public class movimiento : MonoBehaviour
                            "Sal de Play y usa el menú Juego > 5. Crear GameManager y HUD.");
         }
 
-        CrearEstela();
     }
 
     // El jugador solo se mueve durante la partida (no en el menú, la cuenta regresiva ni la pausa).
     private bool PuedeMoverse()
     {
         return controlActivo && (GameManager.Instancia == null || GameManager.Instancia.PermiteControl);
-    }
-
-    // Estela detrás de la esfera (usa el material de partículas de la explosión).
-    private void CrearEstela()
-    {
-        if (explosion == null || GetComponent<TrailRenderer>() != null)
-        {
-            return;
-        }
-
-        ParticleSystemRenderer render = explosion.GetComponent<ParticleSystemRenderer>();
-        if (render == null || render.sharedMaterial == null)
-        {
-            return;
-        }
-
-        estela = gameObject.AddComponent<TrailRenderer>();
-        estela.sharedMaterial = render.sharedMaterial;
-        estela.time = 0.35f;
-        estela.minVertexDistance = 0.1f;
-        estela.widthCurve = AnimationCurve.Linear(0f, 0.7f, 1f, 0f);
-        estela.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-        estela.receiveShadows = false;
-
-        Gradient degradado = new Gradient();
-        degradado.SetKeys(
-            new[] { new GradientColorKey(new Color(0.7f, 0.9f, 1f), 0f), new GradientColorKey(Color.white, 1f) },
-            new[] { new GradientAlphaKey(0.55f, 0f), new GradientAlphaKey(0f, 1f) });
-        estela.colorGradient = degradado;
     }
 
     void Update()
@@ -145,12 +114,6 @@ public class movimiento : MonoBehaviour
         rb.rotation = rotacion;
         transform.SetPositionAndRotation(posicion, rotacion);
 
-        // Evita que la estela dibuje una línea desde donde cayó hasta el checkpoint.
-        if (estela != null)
-        {
-            estela.Clear();
-        }
-
         saltoSolicitado = false;
         enSuelo = false;
     }
@@ -217,12 +180,6 @@ public class movimiento : MonoBehaviour
         }
 
         Detener();
-
-        if (estela != null)
-        {
-            estela.emitting = false;
-            estela.Clear();
-        }
 
         foreach (Renderer visual in GetComponentsInChildren<Renderer>())
         {
