@@ -56,6 +56,14 @@ public class GameManager : MonoBehaviour
     public float factorIntensidadLuz2 = 0.55f;
     public float exposicionCielo2 = 0.35f;
     public float duracionTransicion = 2.5f;
+    // Cielo HDRI propio del escenario 2 (opcional). Si está, reemplaza al cielo del escenario 1.
+    public Material cieloEscenario2;
+    public Cubemap reflejoEscenario2;
+    public float exposicionNuevoCielo2 = 1f;
+    // Luz ambiental (modo Trilight) del escenario 2.
+    public Color ambienteCielo2 = new Color(0.6f, 0.3f, 0.22f);
+    public Color ambienteEcuador2 = new Color(0.42f, 0.2f, 0.12f);
+    public Color ambienteSuelo2 = new Color(0.3f, 0.1f, 0.04f);
 
     [Header("Sonidos (si quedan vacíos se generan por código)")]
     public AudioClip sonidoMoneda;
@@ -325,6 +333,14 @@ public class GameManager : MonoBehaviour
         float intensidadInicial = sol != null ? sol.intensity : 1f;
         Color nieblaInicial = RenderSettings.fogColor;
         float densidadInicial = RenderSettings.fog ? RenderSettings.fogDensity : 0f;
+        Color ambCielo = RenderSettings.ambientSkyColor;
+        Color ambEcuador = RenderSettings.ambientEquatorColor;
+        Color ambSuelo = RenderSettings.ambientGroundColor;
+
+        // Con un cielo propio del escenario 2: el cielo actual se oscurece,
+        // se cambia y el nuevo aparece (fundido en dos mitades).
+        Material nuevoCielo = cieloEscenario2 != null ? new Material(cieloEscenario2) : null;
+        bool cieloCambiado = false;
 
         RenderSettings.fog = true;
         RenderSettings.fogMode = FogMode.Exponential;
@@ -344,7 +360,33 @@ public class GameManager : MonoBehaviour
             RenderSettings.fogColor = Color.Lerp(nieblaInicial, colorNiebla2, k);
             RenderSettings.fogDensity = Mathf.Lerp(densidadInicial, densidadNiebla2, k);
 
-            if (cielo != null)
+            if (RenderSettings.ambientMode == UnityEngine.Rendering.AmbientMode.Trilight)
+            {
+                RenderSettings.ambientSkyColor = Color.Lerp(ambCielo, ambienteCielo2, k);
+                RenderSettings.ambientEquatorColor = Color.Lerp(ambEcuador, ambienteEcuador2, k);
+                RenderSettings.ambientGroundColor = Color.Lerp(ambSuelo, ambienteSuelo2, k);
+            }
+
+            if (nuevoCielo != null)
+            {
+                if (!cieloCambiado && t < 0.5f)
+                {
+                    if (cielo != null && cielo.HasProperty("_Exposure"))
+                        cielo.SetFloat("_Exposure", Mathf.Lerp(exposicionInicial, 0.15f, t * 2f));
+                }
+                else
+                {
+                    if (!cieloCambiado)
+                    {
+                        RenderSettings.skybox = nuevoCielo;
+                        if (reflejoEscenario2 != null) RenderSettings.customReflectionTexture = reflejoEscenario2;
+                        cieloCambiado = true;
+                    }
+                    if (nuevoCielo.HasProperty("_Exposure"))
+                        nuevoCielo.SetFloat("_Exposure", Mathf.Lerp(0.15f, exposicionNuevoCielo2, (t - 0.5f) * 2f));
+                }
+            }
+            else if (cielo != null)
             {
                 if (cielo.HasProperty("_Exposure"))
                     cielo.SetFloat("_Exposure", Mathf.Lerp(exposicionInicial, exposicionCielo2, k));
@@ -355,6 +397,10 @@ public class GameManager : MonoBehaviour
             yield return null;
         }
 
+        if (nuevoCielo != null && nuevoCielo.HasProperty("_Exposure"))
+        {
+            nuevoCielo.SetFloat("_Exposure", exposicionNuevoCielo2);
+        }
         DynamicGI.UpdateEnvironment();
     }
 
@@ -457,6 +503,8 @@ public class GameManager : MonoBehaviour
         if (jugador != null)
         {
             jugador.Detener();
+            AnimacionPersonaje animacion = jugador.GetComponentInChildren<AnimacionPersonaje>();
+            if (animacion != null) animacion.Celebrar();
         }
 
         Sonar(sonidoVictoria);
