@@ -1,8 +1,8 @@
 using System.Collections;
 using UnityEngine;
-using UnityEngine.UI;
-using UnityEngine.SceneManagement;
 
+// Control del jugador (esfera): movimiento, salto, caída al vacío,
+// recolección y daño. El estado de la partida lo maneja GameManager.
 public class movimiento : MonoBehaviour
 {
     private Rigidbody rb;
@@ -14,63 +14,76 @@ public class movimiento : MonoBehaviour
     private bool enSuelo;
     private bool saltoSolicitado;
 
-    // Puntaje.
-    private int puntos = 0;
-    public Text puntaje;
-    public int metaPuntos = 12;
-    private bool reiniciando;
-
-    // Caída y reaparición.
+    // Caída al vacío.
     public float limiteCaida = -5f;
+
+    // Explosión al perder la partida.
+    public ParticleSystem explosion;
+
+    private bool controlActivo = true;
+    private TrailRenderer estela;
     private Vector3 posicionInicial;
     private Quaternion rotacionInicial;
-
-    // Cuenta regresiva.
-    public float tiempoLimite = 90f;
-    public Text textoTiempo;
-    private float tiempoRestante;
-
-    // Explosión.
-    public ParticleSystem explosion;
-    public float esperaReinicio = 2f;
 
     void Start()
     {
         rb = GetComponent<Rigidbody>();
-
         posicionInicial = rb.position;
         rotacionInicial = rb.rotation;
-        tiempoRestante = tiempoLimite;
 
         if (explosion != null)
         {
-            explosion.Stop(
-                true,
-                ParticleSystemStopBehavior.StopEmittingAndClear
-            );
+            explosion.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
         }
 
-        ActualizarPuntaje();
-        ActualizarTiempo();
+        if (GameManager.Instancia == null)
+        {
+            Debug.LogError("No hay GameManager en la escena: monedas, vidas y tiempo no funcionarán. " +
+                           "Sal de Play y usa el menú Juego > 5. Crear GameManager y HUD.");
+        }
+
+        CrearEstela();
     }
 
-    void Update()
+    // El jugador solo se mueve durante la partida (no en el menú, la cuenta regresiva ni la pausa).
+    private bool PuedeMoverse()
     {
-        if (reiniciando)
+        return controlActivo && (GameManager.Instancia == null || GameManager.Instancia.PermiteControl);
+    }
+
+    // Estela detrás de la esfera (usa el material de partículas de la explosión).
+    private void CrearEstela()
+    {
+        if (explosion == null || GetComponent<TrailRenderer>() != null)
         {
             return;
         }
 
-        tiempoRestante = Mathf.Max(
-            0f,
-            tiempoRestante - Time.deltaTime
-        );
-
-        ActualizarTiempo();
-
-        if (tiempoRestante <= 0f)
+        ParticleSystemRenderer render = explosion.GetComponent<ParticleSystemRenderer>();
+        if (render == null || render.sharedMaterial == null)
         {
-            StartCoroutine(ExplotarYReiniciar());
+            return;
+        }
+
+        estela = gameObject.AddComponent<TrailRenderer>();
+        estela.sharedMaterial = render.sharedMaterial;
+        estela.time = 0.35f;
+        estela.minVertexDistance = 0.1f;
+        estela.widthCurve = AnimationCurve.Linear(0f, 0.7f, 1f, 0f);
+        estela.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        estela.receiveShadows = false;
+
+        Gradient degradado = new Gradient();
+        degradado.SetKeys(
+            new[] { new GradientColorKey(new Color(0.7f, 0.9f, 1f), 0f), new GradientColorKey(Color.white, 1f) },
+            new[] { new GradientAlphaKey(0.55f, 0f), new GradientAlphaKey(0f, 1f) });
+        estela.colorGradient = degradado;
+    }
+
+    void Update()
+    {
+        if (!PuedeMoverse())
+        {
             return;
         }
 
@@ -82,14 +95,21 @@ public class movimiento : MonoBehaviour
 
     private void FixedUpdate()
     {
-        if (reiniciando)
+        if (!PuedeMoverse())
         {
             return;
         }
 
         if (rb.position.y < limiteCaida)
         {
-            Reaparecer();
+            if (GameManager.Instancia != null)
+            {
+                GameManager.Instancia.PerderVida("Caíste al vacío", true);
+            }
+            else
+            {
+                Reaparecer(posicionInicial, rotacionInicial);
+            }
             return;
         }
 
@@ -104,112 +124,106 @@ public class movimiento : MonoBehaviour
         float movimientoH = Input.GetAxis("Horizontal");
         float movimientoV = Input.GetAxis("Vertical");
 
-        Vector3 dirMovimiento = new Vector3(
-            movimientoH,
-            0f,
-            movimientoV
-        );
-
+        Vector3 dirMovimiento = new Vector3(movimientoH, 0f, movimientoV);
         rb.AddForce(dirMovimiento * velocidad);
 
         if (saltoSolicitado && enSuelo)
         {
-            rb.AddForce(
-                Vector3.up * fuerzaSalto,
-                ForceMode.Impulse
-            );
+            rb.AddForce(Vector3.up * fuerzaSalto, ForceMode.Impulse);
         }
 
         saltoSolicitado = false;
     }
 
-    private void Reaparecer()
+    // Reubica al jugador sin conservar el impulso previo.
+    public void Reaparecer(Vector3 posicion, Quaternion rotacion)
     {
         rb.linearVelocity = Vector3.zero;
         rb.angularVelocity = Vector3.zero;
 
-        rb.position = posicionInicial;
-        rb.rotation = rotacionInicial;
+        rb.position = posicion;
+        rb.rotation = rotacion;
+        transform.SetPositionAndRotation(posicion, rotacion);
+
+        // Evita que la estela dibuje una línea desde donde cayó hasta el checkpoint.
+        if (estela != null)
+        {
+            estela.Clear();
+        }
 
         saltoSolicitado = false;
         enSuelo = false;
-
-        Debug.Log("El jugador cayó al vacío y volvió al inicio.");
     }
 
-    private void OnTriggerEnter(Collider other)
+    // Detiene al jugador y bloquea el control (fin de partida).
+    public void Detener()
     {
-        if (reiniciando || !other.gameObject.activeSelf)
-        {
-            return;
-        }
-
-        int valor;
-
-        if (other.CompareTag("Coleccionable"))
-        {
-            valor = 1;
-        }
-        else if (other.CompareTag("Especial"))
-        {
-            valor = 3;
-        }
-        else
-        {
-            return;
-        }
-
-        other.gameObject.SetActive(false);
-        puntos += valor;
-
-        ActualizarPuntaje();
-
-        Debug.Log(
-            "Recogido: " + other.gameObject.name +
-            " | Valor: +" + valor +
-            " | Puntaje acumulado: " + puntos
-        );
-
-        if (puntos >= metaPuntos)
-        {
-            reiniciando = true;
-            Debug.Log("¡Meta alcanzada! Reiniciando la partida.");
-            ReiniciarPartida();
-        }
-    }
-
-    private void ActualizarPuntaje()
-    {
-        if (puntaje != null)
-        {
-            puntaje.text = "Puntos: " + puntos + " / " + metaPuntos;
-        }
-    }
-
-    private void ActualizarTiempo()
-    {
-        if (textoTiempo != null)
-        {
-            textoTiempo.text =
-                "Tiempo: " + Mathf.CeilToInt(tiempoRestante);
-
-            textoTiempo.color = tiempoRestante <= 10f
-                ? Color.red
-                : Color.white;
-        }
-    }
-
-    private IEnumerator ExplotarYReiniciar()
-    {
-        reiniciando = true;
+        controlActivo = false;
         saltoSolicitado = false;
 
-        // Detener la pelota durante la explosión.
-        rb.linearVelocity = Vector3.zero;
-        rb.angularVelocity = Vector3.zero;
-        rb.isKinematic = true;
+        if (rb != null && !rb.isKinematic)
+        {
+            rb.linearVelocity = Vector3.zero;
+            rb.angularVelocity = Vector3.zero;
+            rb.isKinematic = true;
+        }
+    }
 
-        // Ocultar la pelota sin desactivar este script.
+    // Hace parpadear la esfera mientras es invulnerable.
+    public void Parpadear(float duracion)
+    {
+        if (rutinaParpadeo != null)
+        {
+            StopCoroutine(rutinaParpadeo);
+        }
+        rutinaParpadeo = StartCoroutine(RutinaParpadeo(duracion));
+    }
+
+    private Coroutine rutinaParpadeo;
+
+    private IEnumerator RutinaParpadeo(float duracion)
+    {
+        Renderer[] visuales = GetComponentsInChildren<Renderer>();
+        float fin = Time.time + duracion;
+        bool visible = true;
+
+        while (Time.time < fin && controlActivo)
+        {
+            visible = !visible;
+            foreach (Renderer r in visuales)
+            {
+                r.enabled = visible;
+            }
+            yield return new WaitForSeconds(0.08f);
+        }
+
+        if (controlActivo)
+        {
+            foreach (Renderer r in visuales)
+            {
+                r.enabled = true;
+            }
+        }
+        rutinaParpadeo = null;
+    }
+
+    // Oculta la esfera y reproduce la explosión (derrota).
+    public void Explotar()
+    {
+        if (rutinaParpadeo != null)
+        {
+            StopCoroutine(rutinaParpadeo);
+            rutinaParpadeo = null;
+        }
+
+        Detener();
+
+        if (estela != null)
+        {
+            estela.emitting = false;
+            estela.Clear();
+        }
+
         foreach (Renderer visual in GetComponentsInChildren<Renderer>())
         {
             visual.enabled = false;
@@ -220,29 +234,46 @@ public class movimiento : MonoBehaviour
             colision.enabled = false;
         }
 
-        // Reproducir la explosión donde estaba la pelota.
         if (explosion != null)
         {
             explosion.transform.position = transform.position;
             explosion.Play();
         }
-
-        if (textoTiempo != null)
-        {
-            textoTiempo.text = "¡Tiempo agotado!";
-        }
-
-        Debug.Log("Tiempo agotado. La pelota explotó.");
-
-        yield return new WaitForSeconds(esperaReinicio);
-
-        ReiniciarPartida();
     }
 
-    private void ReiniciarPartida()
+    private void OnTriggerEnter(Collider other)
     {
-        SceneManager.LoadScene(
-            SceneManager.GetActiveScene().name
-        );
+        if (!controlActivo || GameManager.Instancia == null)
+        {
+            return;
+        }
+
+        if (other.CompareTag("Coleccionable") || other.CompareTag("Especial"))
+        {
+            GameManager.Instancia.RecogerMoneda(other.gameObject);
+        }
+        else
+        {
+            Peligro peligro = other.GetComponentInParent<Peligro>();
+            if (peligro != null)
+            {
+                GameManager.Instancia.PerderVida("¡Tocaste un peligro!", peligro.esLava);
+            }
+        }
+    }
+
+    private void OnCollisionEnter(Collision collision)
+    {
+        if (!controlActivo || GameManager.Instancia == null)
+        {
+            return;
+        }
+
+        Peligro peligro = collision.collider.GetComponentInParent<Peligro>();
+        if (peligro != null)
+        {
+            string motivo = peligro.esLava ? "¡Caíste en la lava!" : "¡Chocaste con un obstáculo!";
+            GameManager.Instancia.PerderVida(motivo, peligro.esLava);
+        }
     }
 }
